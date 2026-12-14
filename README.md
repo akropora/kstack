@@ -41,13 +41,17 @@ repo-specific and meant to be edited.
 ## Install
 
 ```sh
+git clone https://github.com/akropora/kstack
 kstack/init /path/to/your/repo
 ```
 
 Copies `PRINCIPLES.md`, the guard, `shrink` and the `skill-author` standard into
 `<repo>/kstack/`, and adds the guard hook to `<repo>/.claude/settings.json`
-without disturbing what's there. Then paste `kstack/PRINCIPLES.md` into your
+without disturbing what's there. Then paste `PRINCIPLES.md` into your
 `CLAUDE.md`. Re-run any time; it adds the hook only once.
+
+`./bench` runs out of the box against this repo; edit its task list to measure
+your own (see the comment in `bench`).
 
 ## Honest ceilings
 

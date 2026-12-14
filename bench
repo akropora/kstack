@@ -1,0 +1,140 @@
+#!/usr/bin/env python3
+"""kstack PPT bench — productivity-per-token, method A (prescribed-context size).
+
+Measures what a task FORCES into context under two methods: the kstack way
+(a skill/map that names exactly what to read) vs the baseline (explore the repo
+to figure it out). No model runs: deterministic, free, CI-able. The number is a
+context-size proxy, not billed tokens — context is the dominant cost, so the
+RATIO is what matters, not the absolute.
+
+ponytail: token count is chars/4, the standard rough heuristic. Upgrade to a
+real tokenizer (tiktoken) only if an exact absolute is ever needed; the ratio
+barely moves. Baseline file lists are a hand-estimated "what you'd read by
+exploration" — the known ceiling of method A; see each task's note.
+
+    kstack/bench                 # scoreboard
+    kstack/bench --selftest      # no repo/network; proves the math
+"""
+import os, sys, glob, subprocess, statistics
+
+ROOT = subprocess.run(["git","rev-parse","--show-toplevel"],
+                      capture_output=True, text=True).stdout.strip() or os.getcwd()
+
+def est(text):  # tokens ~= chars/4
+    return len(text) // 4
+
+def tokens_of_files(globs):
+    total, n = 0, 0
+    for g in globs:
+        for p in glob.glob(os.path.join(ROOT, g), recursive=True):
+            if not os.path.isfile(p):
+                continue
+            try:
+                b = open(p, "rb").read()
+            except OSError:
+                continue
+            if b"\0" in b[:4096]:          # skip binaries
+                continue
+            total += est(b.decode("utf-8", "replace")); n += 1
+    return total, n
+
+def tokens_of_cmd(cmd):
+    r = subprocess.run(cmd, cwd=ROOT, shell=True, capture_output=True)
+    return est((r.stdout + r.stderr).decode("utf-8", "replace"))
+
+def tracked_text_tokens():
+    files = subprocess.run(["git", "ls-files"], cwd=ROOT,
+                           capture_output=True, text=True).stdout.split()
+    total = 0
+    for rel in files:
+        p = os.path.join(ROOT, rel)
+        try:
+            b = open(p, "rb").read()
+        except OSError:
+            continue
+        if b"\0" in b[:4096]:          # skip binaries an agent wouldn't read
+            continue
+        total += est(b.decode("utf-8", "replace"))
+    return total
+
+def method_tokens(m):
+    t = 0
+    if m.get("tracked_text"):
+        t += tracked_text_tokens()
+    f, n = tokens_of_files(m.get("files", []))
+    t += f
+    for c in m.get("cmds", []):
+        t += tokens_of_cmd(c)
+    return t
+
+# Each task: the context each method pulls in. baseline = explore; kstack = the
+# skill/map + exactly the files it names. 'note' records the baseline estimate.
+#
+# These defaults bench THIS repo, so `kstack/bench` works on a fresh clone. The
+# task list is repo-specific and MEANT to be edited: point it at your repo's
+# real tasks. A task whose files resolve to nothing is skipped, so stale entries
+# just drop out. The homelab example that produced the README's headline numbers
+# is kept below as the shape to copy.
+TASKS = [
+  {"name": "orient (whole repo)",
+   "note": "baseline = read every tracked text file; kstack = read the README that orients you.",
+   "baseline": {"tracked_text": True},
+   "kstack":   {"files": ["README.md"]}},
+
+  {"name": "learn how this repo works",
+   "note": "baseline = read every tracked text file; kstack = the one-page PRINCIPLES.",
+   "baseline": {"tracked_text": True},
+   "kstack":   {"files": ["PRINCIPLES.md"]}},
+]
+
+# Homelab example — the README's numbers came from this on the repo it was built
+# in. Copy this shape; name your own skills and the files they name:
+# TASKS = [
+#   {"name": "add a site page",
+#    "baseline": {"files": ["site/*.html", "site/*.js", "site/*.css",
+#                           "devices/api/bin/site"]},
+#    "kstack":   {"files": [".claude/skills/site-page/SKILL.md", "site/research.html",
+#                           "site/*.css"]}},
+#   {"name": "rotate a gateway key",
+#    "baseline": {"files": ["shared/rotate-key", "SECURITY.md", "CLAUDE.md"]},
+#    "kstack":   {"files": [".claude/skills/manage-keys/SKILL.md"]}},
+# ]
+
+def scoreboard():
+    rows, ratios = [], []
+    for t in TASKS:
+        b = method_tokens(t["baseline"])
+        k = method_tokens(t["kstack"])
+        if not b or not k:           # files/cmd resolved to nothing here: skip
+            continue
+        saved = b - k
+        ratio = (b / k) if k else float("inf")
+        ratios.append(ratio)
+        rows.append((t["name"], b, k, saved, ratio))
+
+    w = max(len(r[0]) for r in rows)
+    print(f"{'task':<{w}}  {'baseline':>9}  {'kstack':>8}  {'saved':>8}  {'ratio':>6}")
+    print("-" * (w + 38))
+    tb = tk = 0
+    for name, b, k, saved, ratio in rows:
+        tb += b; tk += k
+        print(f"{name:<{w}}  {b:>9,}  {k:>8,}  {saved:>8,}  {ratio:>5.1f}x")
+    print("-" * (w + 38))
+    pct = 100 * (tb - tk) / tb if tb else 0
+    print(f"{'TOTAL':<{w}}  {tb:>9,}  {tk:>8,}  {tb-tk:>8,}  {tb/tk if tk else 0:>5.1f}x")
+    print(f"\nmedian ratio: {statistics.median(ratios):.1f}x   "
+          f"context cut: {pct:.1f}%   (tokens ~= chars/4)")
+
+def selftest():
+    assert est("x" * 400) == 100
+    assert est("") == 0
+    # synthetic task: baseline 1000 chars, kstack 100 chars -> 10x, 90% cut
+    b, k = est("a" * 1000), est("b" * 100)
+    assert b == 250 and k == 25 and round(b / k) == 10
+    print("selftest ok")
+
+if __name__ == "__main__":
+    if "--selftest" in sys.argv:
+        selftest()
+    else:
+        scoreboard()

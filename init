@@ -1,0 +1,100 @@
+#!/usr/bin/env python3
+"""kstack init — drop the portable kstack pieces into any repo. Idempotent.
+
+    kstack/init <target-repo-dir>
+
+Copies the travel-ready pieces (PRINCIPLES, the guard, shrink, the skill-author
+standard) into <target>/kstack/, and merge-installs the guard as a PreToolUse
+Bash hook in <target>/.claude/settings.json without disturbing anything already
+there. Safe to re-run: files are overwritten in place, the hook is added once.
+
+Deliberately NOT copied: kstack/bench (its task list is repo-specific — copy and
+edit it per repo) and repomap (a homelab tool; generalising it is its own task).
+
+    kstack/init --selftest        # runs into a temp dir; no network
+"""
+import sys, os, json, shutil, tempfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+PAYLOAD = ["PRINCIPLES.md", "shrink", "guards/guard-bash.py",
+           "skills/skill-author/SKILL.md"]
+HOOK_CMD = 'python3 "$CLAUDE_PROJECT_DIR/kstack/guards/guard-bash.py"'
+
+def copy_payload(src, dst):
+    copied = []
+    for rel in PAYLOAD:
+        s = os.path.join(src, rel)
+        d = os.path.join(dst, "kstack", rel)
+        os.makedirs(os.path.dirname(d), exist_ok=True)
+        shutil.copy2(s, d)           # copy2 keeps the exec bit
+        copied.append("kstack/" + rel)
+    return copied
+
+def install_hook(dst):
+    """Add the guard hook to <dst>/.claude/settings.json once. Return True if added."""
+    path = os.path.join(dst, ".claude", "settings.json")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    cfg = {}
+    if os.path.exists(path):
+        with open(path) as f:
+            cfg = json.load(f) or {}
+    pre = cfg.setdefault("hooks", {}).setdefault("PreToolUse", [])
+    for entry in pre:
+        for h in entry.get("hooks", []):
+            if h.get("command") == HOOK_CMD:
+                return False         # already installed
+    pre.append({"matcher": "Bash",
+                "hooks": [{"type": "command", "command": HOOK_CMD}]})
+    with open(path, "w") as f:
+        json.dump(cfg, f, indent=2)
+        f.write("\n")
+    return True
+
+def init(src, dst):
+    copied = copy_payload(src, dst)
+    added = install_hook(dst)
+    return copied, added
+
+def selftest():
+    dst = tempfile.mkdtemp(prefix="kstack-init-")
+    try:
+        copied, added = init(HERE, dst)
+        assert len(copied) == len(PAYLOAD)
+        for rel in PAYLOAD:
+            assert os.path.isfile(os.path.join(dst, "kstack", rel)), rel
+        assert os.access(os.path.join(dst, "kstack", "shrink"), os.X_OK), "exec bit lost"
+        assert added is True
+        cfg = json.load(open(os.path.join(dst, ".claude", "settings.json")))
+        hooks = cfg["hooks"]["PreToolUse"]
+        assert sum(h.get("command") == HOOK_CMD
+                   for e in hooks for h in e.get("hooks", [])) == 1
+        # idempotent: second run copies again but adds no second hook
+        _, added2 = init(HERE, dst)
+        assert added2 is False
+        cfg = json.load(open(os.path.join(dst, ".claude", "settings.json")))
+        hooks = cfg["hooks"]["PreToolUse"]
+        assert sum(h.get("command") == HOOK_CMD
+                   for e in hooks for h in e.get("hooks", [])) == 1, "hook duplicated"
+        print("selftest ok")
+    finally:
+        shutil.rmtree(dst, ignore_errors=True)
+
+def main():
+    if len(sys.argv) != 2:
+        print("usage: kstack/init <target-repo-dir>", file=sys.stderr)
+        sys.exit(1)
+    dst = os.path.abspath(sys.argv[1])
+    if not os.path.isdir(dst):
+        print(f"not a directory: {dst}", file=sys.stderr)
+        sys.exit(1)
+    copied, added = init(HERE, dst)
+    for c in copied:
+        print(f"  copied {c}")
+    print(f"  hook   {'installed' if added else 'already present'} in .claude/settings.json")
+    print(f"kstack installed into {dst}. Paste kstack/PRINCIPLES.md into its CLAUDE.md.")
+
+if __name__ == "__main__":
+    if len(sys.argv) >= 2 and sys.argv[1] == "--selftest":
+        selftest()
+    else:
+        main()

@@ -1,0 +1,68 @@
+#!/usr/bin/env python3
+"""kstack shrink — run a command, compress its noisy output before you read it.
+
+The opt-in, portable version of RTK's idea: no global hook, no command rewriting
+(which Claude Code hooks can't do reliably). You call it when you expect noise:
+
+    kstack/shrink npm install
+    kstack/shrink pytest -q
+
+It collapses runs of identical lines, drops progress/spinner chatter, and if the
+result is still long keeps the head and tail with a trimmed marker. The command's
+own exit code passes straight through, so it stays usable in scripts and checks.
+
+ponytail: three cheap heuristics, not a parser. For deep per-command filters use
+RTK (the mature Rust tool); this is the 80/20 that needs no dependency.
+
+    kstack/shrink --selftest        # no command; proves compress()
+"""
+import sys, re, subprocess
+
+HEAD, TAIL, CAP = 80, 80, 200          # if > CAP lines, keep HEAD + TAIL
+PROGRESS = re.compile(
+    r'^\s*(\d+%|\[[=>\. ]+\]|[▀-▟░-▓]+|'
+    r'(Downloading|Fetching|Receiving|Resolving|Compiling|Building)\b.*\d)')
+
+def compress(text):
+    # keep only the final segment of a carriage-return progress line
+    lines = [ln.split('\r')[-1] for ln in text.split('\n')]
+    lines = [ln for ln in lines if not PROGRESS.match(ln)]
+    # collapse consecutive identical lines
+    out, i = [], 0
+    while i < len(lines):
+        j = i
+        while j + 1 < len(lines) and lines[j + 1] == lines[i]:
+            j += 1
+        run = j - i + 1
+        out.append(lines[i] + (f"  (x{run})" if run > 1 else ""))
+        i = j + 1
+    # cap total length, head + tail
+    if len(out) > CAP:
+        trimmed = len(out) - HEAD - TAIL
+        out = out[:HEAD] + [f"[... {trimmed} lines trimmed by kstack/shrink ...]"] + out[-TAIL:]
+    return '\n'.join(out)
+
+def main(argv):
+    r = subprocess.run(argv, capture_output=True)
+    text = (r.stdout + r.stderr).decode("utf-8", "replace")
+    sys.stdout.write(compress(text))
+    if not text.endswith('\n'):
+        sys.stdout.write('\n')
+    sys.exit(r.returncode)
+
+def selftest():
+    assert compress("a\na\na\nb") == "a  (x3)\nb"
+    assert compress("50%\nDownloading foo 3\nreal line") == "real line"
+    assert "trimmed" in compress('\n'.join(str(i) for i in range(500)))
+    # carriage-return progress keeps the final segment
+    assert compress("step1\rstep2\rdone") == "done"
+    print("selftest ok")
+
+if __name__ == "__main__":
+    if len(sys.argv) >= 2 and sys.argv[1] == "--selftest":
+        selftest()
+    elif len(sys.argv) >= 2:
+        main(sys.argv[1:])
+    else:
+        print("usage: kstack/shrink <command...>", file=sys.stderr)
+        sys.exit(1)

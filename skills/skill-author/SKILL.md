@@ -8,7 +8,7 @@ description: Write a new skill, or review an existing one, to the kstack house s
 A skill is a one-screen instruction sheet that fires at the right moment and
 names the exact files, so the agent skips a repo sweep. It is not documentation
 and not a tutorial. The win is tokens: a good skill is read instead of a dozen
-files. Our live skills (`.claude/skills/*`) are the reference — match them.
+files. The worked examples in `skills/examples/*` pass this standard — match them.
 
 ## First rung: does it deserve a skill?
 
@@ -70,8 +70,8 @@ type. A description that only summarizes the body will misfire.
 
 A skill passes or it gets one concrete fix per failed item — never a vague "tighten it".
 An item is **n/a** when the skill has nothing of that kind: a read-only or
-tool-driven skill with no deploy, no verifiable change, or no commit (repo-map,
-manage-keys) does not fail items 6–9 for lacking them. n/a is not a free pass —
+tool-driven skill with no deploy, no verifiable change, or no commit (an
+orientation map, a key-rotation wrapper) does not fail items 6–9 for lacking them. n/a is not a free pass —
 use it only when the action genuinely cannot exist, not when it was skipped.
 
 ## Verify

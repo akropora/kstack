@@ -1,6 +1,6 @@
 ---
 name: skill-author
-description: Writes, reviews and tunes agent skills, and sets up a repo's first set of them. Use for "write a skill for this", "review my skills", "this skill never fires" or "fires too often", "update my skills for the new model", or "what skills should this repo have". NOT for general documentation (a skill is an instruction sheet for an agent), and NOT for one-off prompts.
+description: Writes, reviews and prunes the text an agent loads - skills, CLAUDE.md, memory, system prompts - and sets up a repo's first skills. Use for "write a skill for this", "review my skills", "this skill never fires" or "fires too often", "clean up my instructions", "make my system prompt better" or "cut my token usage". NOT for documentation people read, or one-off prompts.
 ---
 
 # skill-author
@@ -49,6 +49,26 @@ Skills written for an older model carry its crutches. Cut the step-by-step for t
 does well, personas, repeated warnings, "think carefully", forced subagents and rigid line or word
 quotas. Keep the facts, traps, taste and checks: those came from the project, not from the model.
 Then try it again as above. Shorter is the usual result, not the goal.
+
+## Clean up everything an agent loads
+
+For "clean up my instructions" or "cut my token usage". Work from the most-loaded text to the least.
+
+1. **Measure first.** List each source with its size and how often it loads:
+   - every turn: system prompt or account preferences, global and project `CLAUDE.md`, the memory
+     index, every skill's description, plugin hooks
+   - on demand: skill bodies, memory files, documents
+2. **Count real use.** Search the session transcripts (`~/.claude/projects/**/*.jsonl`) for each skill's
+   calls and the date of the last one. A skill that only names dead things goes, whatever its count.
+3. **Find the copies.** One skill can load from the user folder, the project, a plugin and an account
+   sync at once. Keep one, where it is maintained.
+4. **Find the conflicts.** Two rules that disagree ("do everything", "do the least") cost more than
+   either. Settle it in one sentence.
+5. **Move, then cut.** A fact needed for one task belongs in that task's skill, not in `CLAUDE.md`.
+   Delete what the agent does by default. Keep the user's taste, the traps and the checks.
+6. **Delete so it can come back.** Git for tracked files, the Trash for the rest. Ask before
+   anything that cannot be undone, such as a published page.
+7. **Measure again,** and report every-turn tokens before and after.
 
 ## Set up a repo's first skills
 

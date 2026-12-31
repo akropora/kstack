@@ -1,6 +1,6 @@
 {
   "name": "kstack",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Productivity-per-token: a design system skill with palettes and storyboards, plus skills for planning, repo maps, content and skill writing, and a guard against unrecoverable commands.",
   "author": { "name": "Kirkham Tingey", "url": "https://github.com/akropora" },
   "homepage": "https://github.com/akropora/kstack",

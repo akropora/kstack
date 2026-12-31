@@ -1,6 +1,6 @@
 ---
 name: term-plan
-description: Turns one task into a short, fully decided plan that a small local model (Ollama, llama.cpp, MLX) can execute in a separate agent session, with the code already written and a script that proves the result. Use when the user wants to hand work to a local or cheap model, or asks for a PLAN.md for one. NOT for work a frontier model will do (use workplan).
+description: Turns one task into a short, fully decided plan that a small local model (Ollama, llama.cpp, MLX) can execute, with the code already written and a script that proves the result. Use to hand work to a local or cheap model, or for a PLAN.md for one. NOT for work a frontier model will do (use workplan).
 ---
 
 # term-plan

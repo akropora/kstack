@@ -42,7 +42,7 @@ Ask in your own words; the right one loads.
 | `workplan` | "plan this migration", "resume the plan" | A phased plan in one file, with a check that can fail for every phase. |
 | `term-plan` | "write a plan my local model can run" | Does the thinking up front, stages the code, and proves the result with a script. |
 | `repo-map` | "where does X live?" | One line per file, read live from the repo. |
-| `skill-author` | "what skills should this repo have?" | Writes, reviews and lints skills, and sets up a repo's first ones from its history. |
+| `skill-author` | "what skills should this repo have?", "clean up my instructions" | Writes, reviews and lints skills, sets up a repo's first ones from its history, and prunes what your agent loads every turn. |
 
 ## A design system that is yours
 

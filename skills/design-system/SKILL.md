@@ -1,6 +1,6 @@
 ---
 name: design-system
-description: Creates a distinct visual identity for a project and builds with it - palette, type, layout, motion - from the user's references and answers. Use for "make a design system", "design my site or landing page", "make this look professional" or "less AI-generated", "pick colours or fonts", "match this reference", and for any video, reel or motion graphic, where it makes a storyboard of reference frames for approval before rendering. NOT for charts inside an existing look, copy edits, or what a post should say (use reel).
+description: Creates a distinct visual identity - palette, type, layout, motion - from the user's references and answers, then builds with it. Use for "make a design system", "design my site", "make this look professional" or "less AI-generated", "pick colours or fonts", "match this reference", and for any video, reel or motion graphic, which it storyboards for approval before rendering. NOT for a chart inside an existing look, copy edits, or what a post should say (use reel).
 ---
 
 # design-system

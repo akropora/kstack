@@ -1,6 +1,6 @@
 ---
 name: reel
-description: Decides what a short video, reel, slideshow, post or caption is for and whether it is worth making - audience, hook, proof, last frame, caption - then checks how it did. Use when planning, writing or critiquing social content, or when the user asks "what should I post", "write a hook" or "why did this reel flop". NOT for how it looks or for rendering it (use design-system), and NOT for website copy.
+description: Decides what a reel, short video, slideshow, post or caption is for and whether it is worth making, then checks how it did. Use for planning, writing or critiquing social content, "what should I post", "write a hook" or "why did this flop". NOT for its look or rendering (use design-system), website copy, or an account that has its own project skill.
 ---
 
 # reel

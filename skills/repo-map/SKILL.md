@@ -1,6 +1,6 @@
 ---
 name: repo-map
-description: Prints a one-line-per-file map of the current git repo, with each file's purpose taken from the file itself. Use at the start of work in an unfamiliar repo, or for "where does X live", "what is in this repo" and "which file does Y". NOT a replacement for reading the file you are about to change, and NOT needed when a task skill already names the files.
+description: Prints a one-line-per-file map of the current git repo, with each purpose taken from the file itself. Use at the start of work in an unfamiliar repo, or for "where does X live" and "which file does Y". NOT needed when a task skill already names the files.
 ---
 
 # repo-map

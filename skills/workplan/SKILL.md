@@ -1,6 +1,6 @@
 ---
 name: workplan
-description: Writes a phased work plan with a real check for each phase, then executes it step by step across sessions. Use to plan, scope or sequence work that will not fit one session - a build, migration, upgrade or launch - or to "resume the plan" or "do the next phase" when docs/plan.md exists. NOT for a task one session can finish (just do it), and NOT for handing work to a small local model (use term-plan).
+description: Writes a phased plan with a real check for each phase, then executes it across sessions. Use to plan or sequence work too big for one session - a build, migration, upgrade or launch - or for "resume the plan" and "do the next phase" when docs/plan.md exists. NOT for a task one session can finish, or a plan for a small local model (use term-plan).
 ---
 
 # workplan

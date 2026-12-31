@@ -1,0 +1,280 @@
+#!/usr/bin/env python3
+"""palette -- colour tokens that are readable by construction.
+
+    palette list                                   the starter schemes
+    palette sheet out.html                         see them all, in a browser
+    palette from ref.png [-n 6]                    main colours of a reference (needs ffmpeg)
+    palette make --scheme ferry                    tokens.css on stdout
+    palette make --ground '#e9f0e6' --accent '#5b1a4a' [--second HEX] [--both]
+    palette check tokens.css                       contrast; exit 1 if a pair is unreadable
+    palette --selftest
+
+`make` keeps the colours you give it and derives the rest (surface, ink, mute, line, the text
+versions of the accents), moving lightness in OKLCH until each text pair reaches WCAG AA.
+--both adds the opposite mode under prefers-color-scheme. `check` also warns when ground and
+accent sit on top of a look that everyone has already seen.
+"""
+import argparse, math, re, subprocess, sys
+
+# name: ground, accent, second, where it comes from. Starting points: shift them to the subject.
+SCHEMES = {
+    "greenhouse": ("#e4eee0", "#5b1a4a", "#c9d62f", "pale leaf, aubergine, new shoots"),
+    "ferry":      ("#d9e7f0", "#d4042a", "#0b3d5c", "sea haze, signal red, hull blue"),
+    "blackboard": ("#16302b", "#f4d35e", "#ee8e7b", "board green, yellow and pink chalk"),
+    "pool":       ("#07606d", "#ffd2bd", "#ff8f6b", "deep tile, skin, armbands"),
+    "racing":     ("#f3d3c4", "#0f4c3a", "#a8201a", "pink newsprint, turf, silks"),
+    "dusk":       ("#1d1b3a", "#ff9e7a", "#8fd1c8", "indigo sky, last light, sea glass"),
+    "mustard":    ("#e3b23c", "#1f2a5a", "#8f1f1b", "full mustard, ink blue, brick"),
+    "roadworks":  ("#d2d5d3", "#ff5a1f", "#1d3b34", "concrete, cone orange, hoarding green"),
+    "lilac":      ("#e2d8f0", "#1f5c33", "#c43e0b", "lilac, leaf, marigold"),
+    "oxide":      ("#7d2817", "#f5e6a8", "#a9d3e2", "red oxide paint, straw, enamel"),
+    "riso":       ("#f5f6f7", "#e8246c", "#00757b", "white stock, two spot inks"),
+    "kiln":       ("#241311", "#f2a65a", "#8fc1c7", "burnt brown, flame, glaze"),
+}
+# Looks a reader recognises at once. Landing on one by accident reads as a clone.
+SEEN = [
+    ("the Akropora site (kstack's own origin)", "#f4f0e8", "#14209a"),
+    ("the cream-and-terracotta AI default", "#f7f3ec", "#d0704f"),
+    ("the white-and-indigo SaaS default", "#ffffff", "#6366f1"),
+    ("the black-and-acid-green tech default", "#0a0a0a", "#a8ff35"),
+]
+
+
+def rgb(h):
+    h = h.strip().lstrip("#")
+    if len(h) == 3:
+        h = "".join(c * 2 for c in h)
+    if not re.fullmatch(r"[0-9a-fA-F]{6}", h):
+        sys.exit("palette: not a hex colour: %r" % h)
+    return tuple(int(h[i:i + 2], 16) / 255 for i in (0, 2, 4))
+
+
+def hexof(c):
+    return "#%02x%02x%02x" % tuple(round(min(1, max(0, v)) * 255) for v in c)
+
+
+def lin(c):
+    return [v / 12.92 if v <= .04045 else ((v + .055) / 1.055) ** 2.4 for v in c]
+
+
+def contrast(a, b):
+    y = [sum(k * v for k, v in zip((.2126, .7152, .0722), lin(rgb(h)))) for h in (a, b)]
+    return (max(y) + .05) / (min(y) + .05)
+
+
+def lab(h):
+    r, g, b = lin(rgb(h))
+    l, m, s = (v ** (1 / 3) for v in (
+        .4122214708 * r + .5363325363 * g + .0514459929 * b,
+        .2119034982 * r + .6806995451 * g + .1073969566 * b,
+        .0883024619 * r + .2817188376 * g + .6299787005 * b))
+    return (.2104542553 * l + .793617785 * m - .0040720468 * s,
+            1.9779984951 * l - 2.428592205 * m + .4505937099 * s,
+            .0259040371 * l + .7827717662 * m - .808675766 * s)
+
+
+def lch(h):
+    L, a, b = lab(h)
+    return L, math.hypot(a, b), math.atan2(b, a)
+
+
+def from_lch(L, C, H):
+    """OKLCH to hex; chroma is reduced until the colour exists in sRGB."""
+    while True:
+        a, b = C * math.cos(H), C * math.sin(H)
+        l, m, s = ((L + x * a + y * b) ** 3 for x, y in (
+            (.3963377774, .2158037573), (-.1055613458, -.0638541728), (-.0894841775, -1.291485548)))
+        c = (4.0767416621 * l - 3.3077115913 * m + .2309699292 * s,
+             -1.2684380046 * l + 2.6097574011 * m - .3413193965 * s,
+             -.0041960863 * l - .7034186147 * m + 1.707614701 * s)
+        if C < .002 or all(-.002 <= v <= 1.002 for v in c):
+            return hexof([12.92 * v if v <= .0031308 else 1.055 * v ** (1 / 2.4) - .055
+                          for v in (max(0, v) for v in c)])
+        C *= .96
+
+
+def dist(a, b):
+    return math.dist(lab(a), lab(b))
+
+
+def mix(a, b, t):
+    return hexof([x + (y - x) * t for x, y in zip(rgb(a), rgb(b))])
+
+
+def fit(h, grounds, ratio):
+    """h, moved the least in lightness that reads at `ratio` on every ground."""
+    L, C, H = lch(h)
+    for i in range(101):
+        for s in (-1, 1):
+            c = from_lch(min(1, max(0, L + s * i / 100)), C, H) if i else h
+            if all(contrast(c, g) >= ratio for g in grounds):
+                return c
+    sys.exit("palette: nothing reads at %.1f:1 on %s; pick a lighter or darker ground" % (ratio, grounds[0]))
+
+
+def tokens(ground, accent, second=None):
+    ground, accent = hexof(rgb(ground)), hexof(rgb(accent))
+    L, C, H = lch(ground)
+    dark = contrast(ground, "#ffffff") > contrast(ground, "#000000")
+    hue = H if C > .01 else lch(accent)[2]
+    # A saturated ground sits near the middle, so its surface steps away from the ink to stay readable.
+    step = -.03 if (dark and L > .35) else .035
+    surface = from_lch(min(1, L + step), C, H)
+    on = [ground, surface]
+    seed = from_lch(.96 if dark else .22, .02 if dark else .035, hue)
+    # Mid grounds cannot give 9:1, so take the best step they can; black or white always gives 4.5.
+    best = min(contrast("#ffffff" if dark else "#000000", g) for g in on)
+    ink = fit(seed, on, next(r for r in (9, 7, 5.5, 4.5) if r <= max(best, 4.5)))
+    t = {"ground": ground, "surface": surface, "ink": ink,
+         "mute": fit(mix(ink, ground, .35), on, 4.5), "line": mix(ground, ink, .22)}
+    for name, c in (("accent", accent), ("second", second and hexof(rgb(second)))):
+        if c:
+            t[name] = c
+            t[name + "-text"] = fit(c, on, 4.5)
+            t["on-" + name] = next(x for x in (ground, ink, "#ffffff", "#000000") if contrast(x, c) >= 4.5)
+    return t
+
+
+def opposite(t):
+    """The other mode: same hues, the ground taken to the far end."""
+    _, C, H = lch(t["ground"])
+    dark = contrast(t["ground"], "#ffffff") > contrast(t["ground"], "#000000")
+    g = from_lch(.95 if dark else .19, min(C, .025 if dark else .035), H)
+    # A fill that stood out on the first ground can sink into this one: 3:1 keeps its edge visible.
+    return tokens(g, *(t.get(k) and fit(t[k], [g], 3) for k in ("accent", "second")))
+
+
+def css(t, both=False):
+    def block(t, pad=""):
+        return "\n".join("%s  --%s: %s;" % (pad, k, v) for k, v in t.items())
+    out = ":root {\n%s\n}\n" % block(t)
+    if both:
+        o = opposite(t)
+        mode = "dark" if contrast(o["ground"], "#ffffff") > contrast(o["ground"], "#000000") else "light"
+        out += "@media (prefers-color-scheme: %s) {\n  :root {\n%s\n  }\n}\n" % (mode, block(o, "  "))
+    return out
+
+
+def check(text):
+    """-> (problems, warnings) for a css file. Every block must read; only the first is the identity."""
+    bad, warn = [], []
+    for n, body in enumerate(re.findall(r"\{([^{}]*--ground[^{}]*)\}", text)):
+        t = dict(re.findall(r"--([\w-]+):\s*(#[0-9a-fA-F]{3,6})\b", body))
+        if "ground" not in t or "ink" not in t:
+            bad.append("a block needs hex values for --ground and --ink")
+            continue
+        for g in ("ground", "surface"):
+            for k in ("ink", "mute", "accent-text", "second-text"):
+                if g in t and k in t and contrast(t[k], t[g]) < 4.5:
+                    bad.append("--%s on --%s is %.2f:1, needs 4.5" % (k, g, contrast(t[k], t[g])))
+        for k in ("accent", "second"):
+            if k in t and "on-" + k in t and contrast(t["on-" + k], t[k]) < 4.5:
+                bad.append("--on-%s on --%s is %.2f:1, needs 4.5" % (k, k, contrast(t["on-" + k], t[k])))
+        for name, g, a in SEEN:
+            if n == 0 and "accent" in t and dist(t["ground"], g) < .04 and dist(t["accent"], a) < .1:
+                warn.append("this looks like %s; move the ground or the accent" % name)
+    if not bad and "--ground" not in text:
+        bad.append("no --ground token found")
+    return bad, warn
+
+
+def image_colours(path, n):
+    # ponytail: 64x64 average + k-means. Finds fields of colour, can miss a tiny accent; crop to it.
+    r = subprocess.run(["ffmpeg", "-v", "error", "-i", path, "-frames:v", "1", "-vf", "scale=64:64",
+                        "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], capture_output=True)
+    if r.returncode or not r.stdout:
+        sys.exit("palette: ffmpeg could not read %s: %s" % (path, r.stderr.decode()[:200]))
+    d = r.stdout
+    return cluster(["#%02x%02x%02x" % tuple(d[i:i + 3]) for i in range(0, len(d) - 2, 3)], n)
+
+
+def cluster(hexes, n):
+    pts = [lab(h) for h in hexes]
+    cs = [pts[0]]
+    while len(cs) < n:                                  # farthest point: keeps a small loud colour
+        cs.append(max(pts, key=lambda p: min(math.dist(p, c) for c in cs)))
+    for _ in range(12):
+        groups = [[] for _ in cs]
+        for p in pts:
+            groups[min(range(len(cs)), key=lambda i: math.dist(p, cs[i]))].append(p)
+        cs = [tuple(sum(v) / len(g) for v in zip(*g)) if g else c for g, c in zip(groups, cs)]
+    out = [(len(g) / len(pts), from_lch(c[0], math.hypot(c[1], c[2]), math.atan2(c[2], c[1])))
+           for g, c in zip(groups, cs) if g]
+    return sorted(out, reverse=True)
+
+
+def sheet():
+    cards = ""
+    for n, (g, a, s, note) in SCHEMES.items():
+        t = tokens(g, a, s)
+        cards += ('<section style="%s"><h2>%s</h2><p>%s</p><p class=m>Secondary text, <b>a link</b></p>'
+                  '<i>Primary action</i><i class=s>Second</i></section>'
+                  % (";".join("--%s:%s" % kv for kv in t.items()), n, note))
+    return ("<!doctype html><meta charset=utf-8><title>kstack palettes</title><style>body{margin:0;display:grid;"
+            "grid-template-columns:repeat(auto-fit,minmax(300px,1fr));font:16px/1.5 system-ui}section{background:"
+            "var(--ground);color:var(--ink);padding:36px 32px 44px}h2{font-size:40px;line-height:1;margin:0 0 12px;"
+            "letter-spacing:-.03em}p{margin:0 0 10px}.m{color:var(--mute);margin-bottom:22px}b{color:var(--accent-text)}"
+            "i{font-style:normal;font-weight:600;display:inline-block;padding:10px 16px;background:var(--accent);"
+            "color:var(--on-accent)}.s{background:var(--second);color:var(--on-second)}</style>" + cards)
+
+
+def selftest():
+    assert round(contrast("#000", "#fff")) == 21
+    assert all(dist(h, from_lch(*lch(h))) < .01 for h in ("#14209a", "#e8246c", "#808080", "#ffffff"))
+    for name, (g, a, s, _) in SCHEMES.items():
+        bad, warn = check(css(tokens(g, a, s), both=True))
+        assert not bad and not warn, (name, bad, warn)
+        o = opposite(tokens(g, a, s))
+        assert min(contrast(o["ground"], o[k]) for k in ("accent", "second")) >= 3, name
+    for g in ("#777777", "#ff0000", "#00ff00", "#0000ff", "#ffffff", "#000000"):   # awkward grounds
+        assert not check(css(tokens(g, "#888888")))[0], g
+    assert check(":root{--ground:#fff;--ink:#ccc}")[0], "must be able to fail"
+    assert check(css(tokens("#f4f0e8", "#14209a")))[1], "must spot the house look"
+    top = cluster(["#ffffff"] * 90 + ["#d4042a"] * 10, 2)
+    assert top[0][1] == "#ffffff" and dist(top[1][1], "#d4042a") < .02
+    print("selftest ok")
+
+
+def main():
+    if "--selftest" in sys.argv:
+        return selftest()
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    s = p.add_subparsers(dest="cmd", required=True)
+    s.add_parser("list")
+    s.add_parser("sheet").add_argument("out")
+    f = s.add_parser("from"); f.add_argument("image"); f.add_argument("-n", type=int, default=6)
+    m = s.add_parser("make")
+    m.add_argument("--scheme", choices=SCHEMES)
+    for o in ("--ground", "--accent", "--second"):
+        m.add_argument(o)
+    m.add_argument("--both", action="store_true")
+    s.add_parser("check").add_argument("css")
+    a = p.parse_args()
+    if a.cmd == "list":
+        for n, (g, c, d, note) in SCHEMES.items():
+            print("%-11s %s %s %s  %s" % (n, g, c, d, note))
+    elif a.cmd == "sheet":
+        open(a.out, "w").write(sheet())
+        print(a.out)
+    elif a.cmd == "from":
+        for share, h in image_colours(a.image, a.n):
+            print("%5.1f%%  %s" % (share * 100, h))
+    elif a.cmd == "make":
+        g, c, d = SCHEMES[a.scheme][:3] if a.scheme else (None, None, None)
+        g, c, d = a.ground or g, a.accent or c, a.second or d
+        if not (g and c):
+            p.error("make needs --scheme, or --ground and --accent")
+        print(css(tokens(g, c, d), a.both), end="")
+    else:
+        bad, warn = check(open(a.css).read())
+        for w in warn:
+            print("warning:", w)
+        for b in bad:
+            print("FAIL:", b)
+        if bad:
+            sys.exit(1)
+        print("ok: every text pair reads at 4.5:1 or better")
+
+
+if __name__ == "__main__":
+    main()

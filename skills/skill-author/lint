@@ -1,0 +1,94 @@
+#!/usr/bin/env python3
+"""lint -- the mechanical half of a skill review: what a machine can judge about a SKILL.md.
+
+    lint .claude/skills            # every */SKILL.md below it; exit 1 on an error
+    lint --selftest
+
+Errors stop a skill loading or send the agent to a missing file. Warnings are for you to judge.
+"""
+import glob, os, re, sys, tempfile
+
+BUNDLED = re.compile(r"\$\{CLAUDE_SKILL_DIR\}/([\w./-]*\w)|(?<![\w./-])((?:reference|references|templates|scripts)/[\w-]+\.\w+)")
+
+
+def lint(path):
+    """-> (errors, warnings) for one SKILL.md"""
+    err, warn = [], []
+    text = open(path, encoding="utf-8").read()
+    folder = os.path.dirname(os.path.abspath(path))
+    m = re.match(r"---\n(.*?)\n---\n", text, re.S)
+    if not m:
+        return ["no frontmatter between --- lines"], []
+    # ponytail: reads one-line `key: value` pairs, not all of YAML; a folded description is an error here.
+    meta = dict(re.findall(r"^([\w-]+):[ \t]*(.*)$", m.group(1), re.M))
+    name, desc = (meta.get(k, "").strip().strip("\"'") for k in ("name", "description"))
+    body = text[m.end():]
+    if name != os.path.basename(folder):
+        err.append("name %r is not the folder name" % name)
+    if not re.fullmatch(r"[a-z0-9-]{1,64}", name):
+        err.append("name must be lowercase letters, digits and hyphens")
+    if len(desc) < 3:
+        err.append("the description must be on the `description:` line")
+    if len(desc) > 1024:
+        err.append("description is %d characters; the limit is 1024" % len(desc))
+    if re.search(r"</?\w[^>]*>", desc):
+        err.append("the description has an XML-like tag")
+    if re.search(r":\s", desc) and not meta["description"].strip().startswith(("'", '"')):
+        err.append("an unquoted description contains ': ', which breaks YAML; use a dash or quote it")
+    if not re.search(r"\buse (this |it )?(when|for|to|at|before|after|if|only|whenever)\b", desc, re.I):
+        warn.append("the description never says when to use it")
+    if not re.search(r"\bnot\b", desc, re.I):
+        warn.append("the description has no NOT-scope")
+    if re.search(r"\b(I can|I will|you can use this)\b", desc, re.I):
+        warn.append("write the description in the third person")
+    for a, b in BUNDLED.findall(body):
+        if not os.path.exists(os.path.join(folder, a or b)):
+            err.append("names a bundled file that is not there: %s" % (a or b))
+    if body.count("\n") > 500:
+        err.append("body is over 500 lines; move detail into reference/")
+    if len(re.findall(r"\b(MUST|ALWAYS|NEVER|IMPORTANT|CRITICAL)\b", body)) > 5:
+        warn.append("many capitals; give reasons instead")
+    return err, warn
+
+
+def selftest():
+    with tempfile.TemporaryDirectory() as d:
+        def case(front, body="# x\n"):
+            os.makedirs(os.path.join(d, "demo"), exist_ok=True)
+            p = os.path.join(d, "demo", "SKILL.md")
+            with open(p, "w") as f:
+                f.write("---\n%s\n---\n%s" % (front, body))
+            return lint(p)
+        good = "name: demo\ndescription: Makes demos. Use when asked for a demo. NOT for docs (use docs)."
+        assert case(good) == ([], [])
+        assert case(good, "see `reference/gone.md`")[0] and case(good, "${CLAUDE_SKILL_DIR}/gone x")[0]
+        assert case(good, "their design/reference/x.md")[0] == []     # somebody else's folder
+        assert case("name: other\ndescription: Makes demos. Use for demos, not docs.")[0]
+        assert case("name: demo\ndescription: Demos: use for demos, not docs.")[0]
+        assert len(case("name: demo\ndescription: Makes demos.")[1]) == 2
+        assert case("name: demo\ndescription: " + "x" * 1025)[0]
+    print("selftest ok")
+
+
+def main(argv):
+    if "--selftest" in argv:
+        return selftest()
+    root = argv[1] if len(argv) > 1 else ".claude/skills"
+    paths = sorted(glob.glob(os.path.join(root, "**", "SKILL.md"), recursive=True))
+    if not paths:
+        sys.exit("lint: no SKILL.md under %s" % root)
+    errors = 0
+    for p in paths:
+        e, w = lint(p)
+        errors += len(e)
+        print("%-5s %s" % ("FAIL" if e else "ok", os.path.dirname(p)))
+        for x in e:
+            print("      error: " + x)
+        for x in w:
+            print("      warning: " + x)
+    if errors:
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main(sys.argv)

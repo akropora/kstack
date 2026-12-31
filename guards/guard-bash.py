@@ -7,18 +7,20 @@ isn't the shape we expect, is allowed untouched — a guard that breaks the sess
 is worse than no guard.
 
 Scope is deliberately narrow: only the unrecoverable (wiping a disk, nuking the
-firewall, rm -rf of a root) plus this fleet's own named footgun (nft flush, which
-takes Tailscale's tables with it). It is not a linter or a style cop.
+firewall, rm -rf of a root or system directory, a force-push to main). It is not a
+linter or a style cop, and not a sandbox: a determined command can get past it. Add
+your own footguns to CMD_DENY.
+
+Known ceiling: it reads text, so a heredoc or a multi-line string that has one of these
+commands at the start of a line is blocked too. Write that file with an edit tool.
 
 Bypass when you mean it: set KSTACK_GUARD_OFF=1, or put `# kstack:allow` in the
 command.
 
-Install (opt-in — a hook runs on every Bash call): add to .claude/settings.json
-  "hooks": {"PreToolUse": [{"matcher": "Bash",
-    "hooks": [{"type": "command",
-               "command": "python3 /ABS/PATH/kstack/guards/guard-bash.py"}]}]}
+Install: the kstack plugin runs it through hooks/hooks.json; `init` adds it to a repo's
+.claude/settings.json.
 
-    kstack/guards/guard-bash.py --selftest    # no stdin; proves the patterns
+    guards/guard-bash.py --selftest    # no stdin; proves the patterns
 """
 import sys, os, json, re
 
@@ -32,15 +34,10 @@ CMD = r'(?:^|[\n;&|(`])\s*(?:(?:sudo|doas|env|time)\s+)*'
 # RAW_DENY patterns (a redirect, a fork bomb) are matched anywhere.
 CMD_DENY = [
     (r'nft\s+flush\b',
-     "nft flush wipes Tailscale's tables too, not just the lab ruleset (CLAUDE.md)"),
-    (r'rm\s+-[a-z]*r[a-z]*f[a-z]*\s+(/|~|/\*|\$HOME|\$\{HOME\})(\s|$)',
-     "rm -rf of /, ~, /* or $HOME"),
-    (r'rm\s+-[a-z]*f[a-z]*r[a-z]*\s+(/|~|/\*|\$HOME|\$\{HOME\})(\s|$)',
-     "rm -fr of /, ~, /* or $HOME"),
+     "nft flush wipes tables other tools own (Tailscale, Docker), not just your ruleset"),
     (r'mkfs\b', "mkfs formats a filesystem"),
-    (r'dd\b[^|&;]*\bof=/dev/', "dd writing to a raw device"),
+    (r'dd\b[^|&;]*\bof=/dev/(?!null\b)', "dd writing to a raw device"),
     (r'chmod\s+-R\s+0*777\s+/', "chmod -R 777 on /"),
-    (r'git\s+push\b[^;&|]*--force\b[^;&|]*\b(main|master)\b', "force-push to main/master"),
     (r'iptables\s+-F\b', "iptables -F flushes every firewall rule"),
 ]
 RAW_DENY = [
@@ -49,10 +46,35 @@ RAW_DENY = [
 ]
 DENY = [(CMD + p, why) for p, why in CMD_DENY] + RAW_DENY
 
+# A target that IS a root, a home or a system directory (or everything in one), not a path below it.
+ROOTS = re.compile(r'(~|\$HOME|\$\{HOME\}|/(etc|usr|var|bin|sbin|lib|boot|home|root|opt|Users|System'
+                   r'|Library|Applications)?)/?\*?')
+
+def calls(verb, cmd):
+    """The argument list of each `verb ...` in command position."""
+    for m in re.finditer(CMD + verb + r'\s+([^\n;&|]*)', cmd):
+        yield [a.strip('"\'`)') for a in m.group(1).split()]
+
+def check_rm(cmd):
+    for args in calls("rm", cmd):
+        short = "".join(a[1:] for a in args if re.fullmatch(r'-[a-zA-Z]+', a)).lower()
+        if (("r" in short or "--recursive" in args) and ("f" in short or "--force" in args)
+                and any(ROOTS.fullmatch(a) for a in args)):
+            return "rm -rf of a root, home or system directory"
+
+def check_push(cmd):
+    for args in calls(r"git\s+push", cmd):
+        forced = "--force" in args or any(re.fullmatch(r'-[a-zA-Z]*f[a-zA-Z]*', a) for a in args)
+        for a in args:
+            if a.lstrip("+").split(":")[-1].split("/")[-1] in ("main", "master") and (forced or a[0] == "+"):
+                return "force-push to main/master"
+
 def check(cmd):
     """Return the reason this command is blocked, or None to allow it."""
     if "# kstack:allow" in cmd:
         return None
+    if check_rm(cmd) or check_push(cmd):
+        return check_rm(cmd) or check_push(cmd)
     for pat, why in DENY:
         if re.search(pat, cmd):
             return why
@@ -80,14 +102,22 @@ def selftest():
     bad = ["sudo nft flush ruleset", "rm -rf /", "rm -fr ~", "rm -rf /*",
            "rm -rf $HOME", ":(){ :|:& };:", "git push --force origin main",
            "dd if=/dev/zero of=/dev/sda", "mkfs.ext4 /dev/sdb",
-           "chmod -R 777 /", "iptables -F", "cat x > /dev/nvme0"]
+           "chmod -R 777 /", "iptables -F", "cat x > /dev/nvme0",
+           "rm -r -f /", "rm --recursive --force ~", "rm -Rf /etc", 'rm -rf "$HOME"', "rm -rf ~/",
+           "rm -rf build /", "rm -rf --no-preserve-root /", "rm -rf /Users/*", "(rm -rf /)",
+           "git push -f origin main", "git push origin main --force", "git push origin +main",
+           "git push -f origin HEAD:main", "git push -f origin HEAD:refs/heads/main"]
     ok = ["git status", "rm -rf ./build", "rm -rf node_modules", "nft list ruleset",
           "dd if=a of=b.img", "echo sudo nft flush ruleset # kstack:allow",
           "git push origin feature", "chmod 755 run",
           # false positives the command-position anchor must NOT block:
           'git commit -m "note: nft flush wipes the tables"',
           "echo rm -rf /", 'grep -rn "iptables -F" .',
-          "git push origin main", "echo 'never run mkfs'"]
+          "git push origin main", "echo 'never run mkfs'",
+          "rm -rf /etc/myapp/cache", "rm -rf ~/project/dist", "rm -f /tmp/x", "rm -r ./a; ls /",
+          "rm -rf /tmp/build", "dd if=x of=/dev/null", "git push --force-with-lease origin main",
+          "git push -f origin fix-main-menu", "git push --force origin main-redesign",
+          "git push -f origin feature; git checkout main"]
     # true positives still caught after a separator:
     assert check("ls && rm -rf /"), "should block after &&"
     assert check("cd x; sudo nft flush ruleset"), "should block after ;"

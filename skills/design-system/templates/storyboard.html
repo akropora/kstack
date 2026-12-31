@@ -1,0 +1,47 @@
+<!doctype html>
+<!-- storyboard: open it to see the whole film; add #f1 to the URL for one frame at full size.
+     1. Set the frame size (--fw, --fh; plain numbers, no units) and --zoom.
+     2. Link the project's tokens.css. The six values below are grey stand-ins, not a palette.
+     3. Replace the shots. Every .frame needs an id. Draw at real size, in real px.
+     `shots storyboard.html out --frames` turns it into PNGs. -->
+<html lang="en">
+<meta charset="utf-8">
+<title>Storyboard</title>
+<style>
+  :root { --fw: 1920; --fh: 1080; --zoom: .25;
+    --ground: #888; --surface: #999; --ink: #000; --accent: #000; --on-accent: #fff; --mute: #222; }
+</style>
+<!-- <link rel="stylesheet" href="tokens.css"> -->
+<style>
+  /* the sheet */
+  body { margin: 0; padding: 40px; background: #fff; color: #111; font: 14px/1.45 system-ui, sans-serif; }
+  header { margin-bottom: 28px; } header h1 { font-size: 22px; margin: 0; } header p { margin: 4px 0 0; }
+  main { display: flex; flex-wrap: wrap; gap: 32px 24px; }
+  .shot { margin: 0; width: calc(var(--fw) * var(--zoom) * 1px); }
+  .shot dl { display: grid; grid-template-columns: 76px 1fr; gap: 2px 8px; margin: 10px 0 0; }
+  .shot dt { color: #666; } .shot dd { margin: 0; }
+  .frame { zoom: var(--zoom); width: calc(var(--fw) * 1px); height: calc(var(--fh) * 1px);
+    position: relative; overflow: hidden; background: var(--ground); color: var(--ink); }
+  /* one frame, at #id */
+  body:has(.frame:target) { padding: 0; overflow: hidden; }
+  body:has(.frame:target) :is(header, dl, .shot:not(:has(:target))) { display: none; }
+  .frame:target { zoom: 1; position: fixed; inset: 0; }
+
+  /* the film: your styles start here */
+</style>
+
+<header>
+  <h1>Title, 0:00 long</h1>
+  <p>The one thing to remember. Where it plays. Music: bpm, or none.</p>
+</header>
+<main>
+  <figure class="shot">
+    <div class="frame" id="f1"></div>
+    <dl><dt>0:00-02</dt><dd>What happens</dd><dt>Moves</dt><dd>What moves, and how it becomes the next shot</dd><dt>Sound</dt><dd>What we hear</dd></dl>
+  </figure>
+  <figure class="shot">
+    <div class="frame" id="f2"></div>
+    <dl><dt>0:02-05</dt><dd></dd><dt>Moves</dt><dd></dd><dt>Sound</dt><dd></dd></dl>
+  </figure>
+</main>
+</html>

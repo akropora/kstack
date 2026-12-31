@@ -1,0 +1,13 @@
+{
+  "name": "kstack",
+  "description": "Skills and tools that make a coding agent spend fewer tokens on each piece of finished work.",
+  "owner": { "name": "Kirkham Tingey", "url": "https://github.com/akropora" },
+  "plugins": [
+    {
+      "name": "kstack",
+      "source": "./",
+      "description": "Design system, storyboards, plans, repo maps, content, skill writing, and a destructive-command guard.",
+      "category": "productivity"
+    }
+  ]
+}

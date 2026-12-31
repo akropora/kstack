@@ -8,7 +8,7 @@ The opt-in, portable version of RTK's idea: no global hook, no command rewriting
     kstack/shrink pytest -q
 
 It collapses runs of identical lines, drops progress/spinner chatter, and if the
-result is still long keeps the head and tail with a trimmed marker. The command's
+result is still long keeps the head, the tail and any error lines between them. The command's
 own exit code passes straight through, so it stays usable in scripts and checks.
 
 ponytail: three cheap heuristics, not a parser. For deep per-command filters use
@@ -19,6 +19,8 @@ RTK (the mature Rust tool); this is the 80/20 that needs no dependency.
 import sys, re, subprocess
 
 HEAD, TAIL, CAP = 80, 80, 200          # if > CAP lines, keep HEAD + TAIL
+KEEP = 40                              # and up to this many error lines from the middle
+TROUBLE = re.compile(r'\b(error|fail(ed|ure)?|fatal|panic|exception|traceback|assert\w*)\b', re.I)
 PROGRESS = re.compile(
     r'^\s*(\d+%|\[[=>\. ]+\]|[▀-▟░-▓]+|'
     r'(Downloading|Fetching|Receiving|Resolving|Compiling|Building)\b.*\d)')
@@ -39,7 +41,10 @@ def compress(text):
     # cap total length, head + tail
     if len(out) > CAP:
         trimmed = len(out) - HEAD - TAIL
-        out = out[:HEAD] + [f"[... {trimmed} lines trimmed by kstack/shrink ...]"] + out[-TAIL:]
+        bad = [ln for ln in out[HEAD:-TAIL] if TROUBLE.search(ln)]
+        note = [f"[... {trimmed} lines trimmed by kstack/shrink; {len(bad)} mention an error"
+                + (f", first {KEEP} shown ...]" if len(bad) > KEEP else " ...]")]
+        out = out[:HEAD] + note + bad[:KEEP] + out[-TAIL:]
     return '\n'.join(out)
 
 def main(argv):
@@ -54,6 +59,8 @@ def selftest():
     assert compress("a\na\na\nb") == "a  (x3)\nb"
     assert compress("50%\nDownloading foo 3\nreal line") == "real line"
     assert "trimmed" in compress('\n'.join(str(i) for i in range(500)))
+    long = [f"line {i}" for i in range(500)]; long[250] = "test_x FAILED"
+    assert "test_x FAILED" in compress('\n'.join(long)), "an error in the middle must survive"
     # carriage-return progress keeps the final segment
     assert compress("step1\rstep2\rdone") == "done"
     print("selftest ok")

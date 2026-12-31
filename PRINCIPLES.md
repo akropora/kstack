@@ -21,11 +21,13 @@ house default.)
 Tokens are the budget. Every habit here exists to spend fewer of them per unit
 of shipped, verified work:
 
-- **Orient cheaply.** A map before a read (`repomap`). Never read a file to
-  learn what it is.
+- **Orient cheaply.** A map before a read (the `repo-map` skill). Never read a
+  file to learn what it is.
 - **Skill-first.** A scoped task loads one skill that names the exact files —
   never a repo sweep.
 - **Say less.** Lead with the result. Explanation longer than the code is debt.
+- **Agree on the cheap version first.** A frame before a render, a direction
+  before a site, a plan before a migration. Rework is the largest token cost.
 - **Measure it.** PPT is a number (`kstack/bench`), not a vibe. A change that
   claims to save tokens proves it.
 
@@ -39,7 +41,8 @@ of shipped, verified work:
 ## Scalability
 
 Portable beats clever. A skill, guard or check that only works in one repo is a
-script; one that drops into any repo via `kstack init` is the product. Idempotent
+script; one that drops into any repo is the product. Ship the method and
+leave your own look, names and paths at home. Idempotent
 always — every step safe to re-run.
 
 ## The non-negotiable: evidence
@@ -47,4 +50,5 @@ always — every step safe to re-run.
 Lazy code without its check is unfinished. Non-trivial logic leaves one runnable
 check behind — the smallest thing that fails if the logic breaks. A change
 reports its verification output; a PR carries its own proof. "It works" without
-the command that shows it is not done.
+the command that shows it is not done. For anything visual, the evidence is a
+picture, and somebody has looked at it.

@@ -5,7 +5,8 @@ Measures what a task FORCES into context under two methods: the kstack way
 (a skill/map that names exactly what to read) vs the baseline (explore the repo
 to figure it out). No model runs: deterministic, free, CI-able. The number is a
 context-size proxy, not billed tokens — context is the dominant cost, so the
-RATIO is what matters, not the absolute.
+RATIO is what matters, not the absolute. It does not measure whether the work
+came out right.
 
 ponytail: token count is chars/4, the standard rough heuristic. Upgrade to a
 real tokenizer (tiktoken) only if an exact absolute is ever needed; the ratio
@@ -15,7 +16,7 @@ exploration" — the known ceiling of method A; see each task's note.
     kstack/bench                 # scoreboard
     kstack/bench --selftest      # no repo/network; proves the math
 """
-import os, sys, glob, subprocess, statistics
+import os, sys, glob, json, shlex, subprocess, statistics
 
 ROOT = subprocess.run(["git","rev-parse","--show-toplevel"],
                       capture_output=True, text=True).stdout.strip() or os.getcwd()
@@ -43,8 +44,8 @@ def tokens_of_cmd(cmd):
     return est((r.stdout + r.stderr).decode("utf-8", "replace"))
 
 def tracked_text_tokens():
-    files = subprocess.run(["git", "ls-files"], cwd=ROOT,
-                           capture_output=True, text=True).stdout.split()
+    files = subprocess.run(["git", "ls-files", "-z"], cwd=ROOT,
+                           capture_output=True, text=True).stdout.split("\0")
     total = 0
     for rel in files:
         p = os.path.join(ROOT, rel)
@@ -67,42 +68,25 @@ def method_tokens(m):
         t += tokens_of_cmd(c)
     return t
 
-# Each task: the context each method pulls in. baseline = explore; kstack = the
-# skill/map + exactly the files it names. 'note' records the baseline estimate.
-#
-# These defaults bench THIS repo, so `kstack/bench` works on a fresh clone. The
-# task list is repo-specific and MEANT to be edited: point it at your repo's
-# real tasks. A task whose files resolve to nothing is skipped, so stale entries
-# just drop out. The homelab example that produced the README's headline numbers
-# is kept below as the shape to copy.
-TASKS = [
-  {"name": "orient (whole repo)",
-   "note": "baseline = read every tracked text file; kstack = read the README that orients you.",
-   "baseline": {"tracked_text": True},
-   "kstack":   {"files": ["README.md"]}},
+# Each task: the context each method pulls in. baseline = explore; kstack = the skill or
+# map plus exactly the files it names. A repo lists its own in .kstack-bench.json, an array of
+#   {"name": "add a page", "baseline": {"files": ["site/*.html"]},
+#    "kstack": {"files": [".claude/skills/site-page/SKILL.md", "site/index.html"], "cmds": []}}
+# `cmds` run in a shell, so use only a file you trust. With no list, only orientation is measured.
+MAP = os.path.join(os.path.dirname(os.path.abspath(__file__)), "skills", "repo-map", "repomap")
+DEFAULT = [{"name": "orient (whole repo)", "baseline": {"tracked_text": True},
+            "kstack": {"cmds": [shlex.quote(MAP)]}}]
 
-  {"name": "learn how this repo works",
-   "note": "baseline = read every tracked text file; kstack = the one-page PRINCIPLES.",
-   "baseline": {"tracked_text": True},
-   "kstack":   {"files": ["PRINCIPLES.md"]}},
-]
-
-# Homelab example — the README's numbers came from this on the repo it was built
-# in. Copy this shape; name your own skills and the files they name:
-# TASKS = [
-#   {"name": "add a site page",
-#    "baseline": {"files": ["site/*.html", "site/*.js", "site/*.css",
-#                           "devices/api/bin/site"]},
-#    "kstack":   {"files": [".claude/skills/site-page/SKILL.md", "site/research.html",
-#                           "site/*.css"]}},
-#   {"name": "rotate a gateway key",
-#    "baseline": {"files": ["shared/rotate-key", "SECURITY.md", "CLAUDE.md"]},
-#    "kstack":   {"files": [".claude/skills/manage-keys/SKILL.md"]}},
-# ]
+def load_tasks():
+    path = os.path.join(ROOT, ".kstack-bench.json")
+    if not os.path.exists(path):
+        return DEFAULT
+    with open(path) as f:
+        return DEFAULT + json.load(f)
 
 def scoreboard():
     rows, ratios = [], []
-    for t in TASKS:
+    for t in load_tasks():
         b = method_tokens(t["baseline"])
         k = method_tokens(t["kstack"])
         if not b or not k:           # files/cmd resolved to nothing here: skip
@@ -112,6 +96,8 @@ def scoreboard():
         ratios.append(ratio)
         rows.append((t["name"], b, k, saved, ratio))
 
+    if not rows:
+        sys.exit("bench: nothing to measure here (is this a git repo with files?)")
     w = max(len(r[0]) for r in rows)
     print(f"{'task':<{w}}  {'baseline':>9}  {'kstack':>8}  {'saved':>8}  {'ratio':>6}")
     print("-" * (w + 38))

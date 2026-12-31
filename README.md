@@ -1,144 +1,108 @@
 # kstack
 
-**Productivity-per-token (PPT).** Skills, a skill-authoring standard, a
-destructive-command guard, and a measurement harness that make a coding agent
-spend **fewer tokens per unit of shipped, verified work.**
+**Productivity-per-token.** Skills and small tools that help a coding agent finish more work,
+and better work, for the tokens it spends.
 
-kstack doesn't invent a framework. It extracts the handful of habits that
-actually move the number and makes PPT something you can *measure*, not just
-claim. No role-play, no agents-for-agents, no speculative layers.
+Two ideas do most of it:
 
-## The idea in one picture
+1. **Name the files.** A good skill tells the agent exactly what to read, so it does not sweep the repo.
+2. **Agree on the cheap version first.** A palette before a site, a frame before a render, a plan
+   before a migration. Rework is the largest token cost of all.
 
-Every coding task pulls context into the model. The baseline way is to *sweep
-the repo* to figure out what matters. The kstack way is to read a skill (or a
-map) that **names the exact files** — so the agent reads one page instead of a
-hundred. Same verified work, a fraction of the tokens.
-
-```mermaid
-flowchart LR
-    T(["🛠  coding task"])
-
-    T --> B["baseline<br/>sweep the repo<br/>to find what matters"]
-    T --> K["kstack<br/>a skill names<br/>the exact files"]
-
-    B --> BC["≈ 100k tokens<br/>of context"]
-    K --> KC["≈ 1k tokens<br/>of context"]
-
-    BC --> W(["✅  shipped,<br/>verified work"])
-    KC --> W
-
-    BENCH{{"bench<br/>measures the ratio"}}
-    BENCH -.-> BC
-    BENCH -.-> KC
-
-    classDef base  fill:#2b1a1a,stroke:#d4756b,color:#f3dede;
-    classDef kstk  fill:#15241c,stroke:#5bbd8a,color:#d9f2e6;
-    classDef node  fill:#1c2128,stroke:#8b949e,color:#e6edf3;
-    classDef meas  fill:#1a2230,stroke:#6ea8fe,color:#dce7ff;
-    class B,BC base;
-    class K,KC kstk;
-    class T,W node;
-    class BENCH meas;
-```
-
-The ratio is the product. On the repo kstack was built in, the skill-that-names-
-the-files path pulled **10–1000× less** context than exploring for the same task.
-
-## The number
-
-`bench` measures what each method forces into context — no model runs, so it's
-deterministic, free, and CI-able. On the repo it was built in:
-
-```
-task                   baseline    kstack     saved   ratio
-orient (whole repo)   6,779,161     6,794  6,772,367  997.8x
-add a site page         113,575    11,202   102,373   10.1x
-rotate a gateway key     18,899       396    18,503   47.7x
---------------------------------------------------------
-median ratio: 47.7x   context cut: 99.7%   (tokens ~= chars/4)
-```
-
-It's a context-size proxy, not billed tokens — context is the dominant cost, so
-the **ratio** is the honest metric. `./bench` runs out of the box against *this*
-repo (smaller, so smaller numbers); the task list is repo-specific and meant to
-be edited — point it at your own tasks.
-
-## How it works
-
-Five pieces. One standard for writing the skills, one harness to prove they pay
-off, one guard so a cheap agent can't nuke the box, and an installer that drops
-the whole set into any repo.
-
-```mermaid
-flowchart TD
-    subgraph AUTHOR["author once"]
-        SA["skill-author<br/>the house standard<br/>+ 10-point checklist"]
-        EX["skills/examples<br/>worked skills that<br/>pass the standard"]
-        SA --> EX
-    end
-
-    subgraph RUN["every session"]
-        PR["PRINCIPLES.md<br/>pasted into CLAUDE.md:<br/>the priority order + ladder"]
-        GU["guard-bash.py<br/>blocks the unrecoverable<br/>before it runs"]
-        SH["shrink<br/>compresses noisy<br/>command output"]
-    end
-
-    BE{{"bench<br/>PPT as a number"}}
-    IN(["init &lt;repo&gt;<br/>drops it all in,<br/>idempotent"])
-
-    EX -. "proves the shape" .-> BE
-    IN --> PR
-    IN --> GU
-    IN --> SH
-    IN --> SA
-
-    classDef a fill:#15241c,stroke:#5bbd8a,color:#d9f2e6;
-    classDef r fill:#1c2128,stroke:#8b949e,color:#e6edf3;
-    classDef m fill:#1a2230,stroke:#6ea8fe,color:#dce7ff;
-    classDef i fill:#241f2e,stroke:#b78bd4,color:#eadcf2;
-    class SA,EX a;
-    class PR,GU,SH r;
-    class BE m;
-    class IN i;
-```
-
-| Piece | What it does |
-|-------|--------------|
-| `PRINCIPLES.md` | One page: security > scalability > efficiency > simplicity, the simplicity ladder, PPT-as-a-number, the evidence rule. Paste into your `CLAUDE.md`. |
-| `skills/skill-author/` | The skill-authoring standard + a 10-point checklist. Write skills that fire right and name exactly what to read, so one skill is read instead of a dozen files. |
-| `skills/examples/` | Two worked skills (`release`, `add-migration`) that pass the standard — the shape to copy. |
-| `bench` | The PPT harness above. Deterministic, no model runs, CI-able. |
-| `guards/guard-bash.py` | A `PreToolUse` Bash hook that blocks only the unrecoverable (`rm -rf` of a root, `mkfs`, `dd` to a raw device, fork bomb, `iptables -F`, force-push to main) plus your own named footguns. Anchored to command position, so it won't trip on a command that merely *mentions* one. Bypass: `# kstack:allow` or `KSTACK_GUARD_OFF=1`. |
-| `shrink` | Opt-in wrapper that compresses noisy command output (collapses repeats, drops progress chatter, caps head+tail). The portable 80/20 of RTK's idea. |
-| `init` | Drops the portable pieces into any repo and merge-installs the hook. Idempotent. |
+No personas and no agents managing agents.
 
 ## Install
 
-```sh
-git clone https://github.com/akropora/kstack
-kstack/init /path/to/your/repo
+In Claude Code, for yourself, in every repo:
+
+```
+/plugin install kstack --marketplace akropora/kstack
 ```
 
-Copies `PRINCIPLES.md`, the guard, `shrink` and the `skill-author` standard into
-`<repo>/kstack/`, and adds the guard hook to `<repo>/.claude/settings.json`
-without disturbing what's there. Then paste `PRINCIPLES.md` into your
-`CLAUDE.md`. Re-run any time; it adds the hook only once.
+Or put it in a repo, so everyone who clones it has it:
 
-`./bench` runs out of the box against this repo; edit its task list to measure
-your own (see the comment in `bench`).
+```sh
+git clone https://github.com/akropora/kstack
+kstack/init /path/to/your/repo                          # everything
+kstack/init /path/to/your/repo --only design-system     # one skill, no guard
+```
 
-## Honest ceilings
+`init` puts skills in `.claude/skills/`, puts the tools in `kstack/` and adds the guard to
+`.claude/settings.json`. It is safe to re-run and never overwrites a skill of yours. The scripts need
+Python 3.9 or later. `shots` needs Chrome or Chromium, and `palette from` needs ffmpeg.
 
-- Token counts are `chars/4` — a ratio-stable heuristic, not a tokenizer.
-- The bench's baseline file lists are hand-estimated "what you'd read by
-  exploration"; the ratio is defensible, the absolute is approximate.
-- The guard blocks catastrophe, not mistakes; it is a seatbelt, not a linter.
-- `shrink`'s head+tail cap can hide the middle of very long output (it will tell
-  you how many lines it dropped). For deep per-command filtering, use
-  [RTK](https://www.rtk-ai.app/).
-- The example skills are generic on purpose. Your real skills earn their keep by
-  naming *your* repo's exact files — that specificity is the whole point.
+## The skills
+
+Ask in your own words; the right one loads.
+
+| Skill | Ask for | What it does |
+|-------|---------|--------------|
+| `design-system` | "design my landing page", "make this look less AI-generated", "storyboard a launch video" | Asks about your subject and references, shows three directions, writes your system down, builds with it, then looks at its own screenshots. |
+| `reel` | "what should I post?", "why did this flop?" | Decides what a piece of content is for, writes the hook, and learns from your own results. |
+| `workplan` | "plan this migration", "resume the plan" | A phased plan in one file, with a check that can fail for every phase. |
+| `term-plan` | "write a plan my local model can run" | Does the thinking up front, stages the code, and proves the result with a script. |
+| `repo-map` | "where does X live?" | One line per file, read live from the repo. |
+| `skill-author` | "what skills should this repo have?" | Writes, reviews and lints skills, and sets up a repo's first ones from its history. |
+
+## A design system that is yours
+
+![A page and a storyboard for an invented wheel builder, made with the design-system skill](docs/example.png)
+
+*An invented bicycle wheel builder, made while testing the skill: the page, then the storyboard for
+its reel.*
+
+kstack came out of building one site, and that site's look is not in here. The skill carries the
+method: how to read a reference and take its principle, how to compose, what to check. Your subject
+supplies the look.
+
+- **References.** Give it sites, images or films. It screenshots them, measures their colours, and
+  writes down what it takes from each one and what it leaves alone.
+- **Palettes.** `palette` turns two colours into a full set of tokens, light and dark, with every text
+  pair at WCAG AA. It warns you when you land on a look everyone has seen, including ours.
+- **Questions first.** One round, only what would change the design. Then three directions to choose from.
+- **Frames before film.** For video it draws every shot as a real frame on one sheet. You approve
+  the frames, then a few seconds of motion, and only then does it render the whole thing.
+
+![The twelve starter palettes](docs/palettes.png)
+
+*The starter palettes (`palette list`). They are places to start; shift them towards your subject.*
+
+## The tools
+
+| Tool | What it does |
+|------|--------------|
+| `guards/guard-bash.py` | A hook that stops the unrecoverable: `rm -rf` of a root, home or system directory, `mkfs`, `dd` to a device, a flushed firewall, a force-push to main. Bypass with `# kstack:allow`. |
+| `shrink <command>` | Runs a noisy command and shortens the output: repeats collapsed, progress dropped, head, tail and error lines kept. |
+| `bench` | Measures how much context a task pulls in, with a skill and without. |
+| `PRINCIPLES.md` | One page to paste into your `CLAUDE.md`. |
+
+## The number
+
+`bench` on the repo kstack was built in, 2026-12-31:
+
+```
+task                   baseline    kstack     saved   ratio
+orient (whole repo)   7,500,763     9,597  7,491,166  781.6x
+change a site page       95,632    11,284    84,348    8.5x
+rotate a gateway key     20,838       396    20,442   52.6x
+----------------------------------------------------------
+median ratio: 52.6x   (tokens ~= chars/4)
+```
+
+Read it for what it is: the size of the text each method puts in front of the model. The baseline is
+our estimate of what an agent would read while exploring, and the first row assumes it reads
+everything, which no sensible agent does. It is not a bill, and it does not measure whether the work
+came out right. List your own tasks in `.kstack-bench.json` (the format is in `bench`) and run
+`./bench` in your repo.
+
+## Limits
+
+- The design skill raises the floor and gives you real choices. The taste is still yours: the more
+  specific your references and answers, the less it looks like anyone else's.
+- The guard reads text. It is a seatbelt, not a sandbox, and it also blocks a heredoc that merely
+  contains one of those commands.
+- `skills/examples/` shows the shape of a task skill. Your own should name your repo's files; that is
+  where the savings come from.
 
 ## License
 

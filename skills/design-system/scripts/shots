@@ -1,0 +1,102 @@
+#!/usr/bin/env python3
+"""shots -- PNGs of a page or a storyboard, through headless Chrome. No packages.
+
+    shots page.html out/                     1440x900, 1440x4000, 900x1400 and 500x2400
+    shots https://example.com out/ 1440x900  only the sizes you name
+    shots page.html out/ --dark              the dark scheme (light is the default, whatever the OS uses)
+    shots storyboard.html out/ --frames      every .frame at full size, plus the whole sheet
+    shots --selftest
+
+Chrome will not open narrower than 500 px, so 500 stands in for a phone. $CHROME overrides the browser.
+"""
+import os, re, shutil, struct, subprocess, sys, tempfile, zlib
+from concurrent.futures import ThreadPoolExecutor
+
+SIZES = ["1440x900", "1440x4000", "900x1400", "500x2400"]
+BROWSERS = [os.environ.get("CHROME", ""), "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+            "/Applications/Chromium.app/Contents/MacOS/Chromium", "google-chrome", "google-chrome-stable",
+            "chromium", "chromium-browser", "microsoft-edge",
+            r"C:\Program Files\Google\Chrome\Application\chrome.exe"]
+
+
+def browser():
+    for b in BROWSERS:
+        if b and shutil.which(b):
+            return shutil.which(b)
+    sys.exit("shots: no Chrome or Chromium found; set $CHROME to its path")
+
+
+def shoot(job):
+    url, size, out = job
+    scheme = 0 if "--dark" in sys.argv else 1            # Blink's enum: 0 dark, 1 light
+    profile = tempfile.mkdtemp(prefix="shots-")
+    cmd = [browser(), "--headless=new", "--disable-gpu", "--hide-scrollbars", "--no-first-run",
+           "--blink-settings=preferredColorScheme=%d" % scheme, "--user-data-dir=" + profile,
+           "--window-size=" + size.replace("x", ","), "--virtual-time-budget=5000", "--screenshot=" + out, url]
+    try:
+        err = subprocess.run(cmd, capture_output=True, text=True, timeout=60).stderr[-300:]
+    except subprocess.TimeoutExpired:
+        err = "timed out after 60 s"
+    shutil.rmtree(profile, ignore_errors=True)
+    return out if os.path.exists(out) else "FAIL %s: %s" % (url, err)
+
+
+def frames(html):
+    """-> (ids, 'WxH' of a frame, 'WxH' of the sheet) from a storyboard made from templates/storyboard.html."""
+    ids = []
+    for tag in re.findall(r"<[^!][^>]*\bclass=[\"'][^\"']*\bframe\b[^>]*>", html):
+        m = re.search(r"\bid=[\"']([\w-]+)", tag)
+        if m:
+            ids.append(m.group(1))
+    w, h = (re.search(r"--%s:\s*(\d+)" % k, html) for k in ("fw", "fh"))
+    if not (ids and w and h):
+        sys.exit("shots: --frames needs --fw, --fh and .frame elements with ids")
+    w, h = int(w.group(1)), int(h.group(1))
+    z = float((re.search(r"--zoom:\s*([\d.]+)", html) or [0, ".25"])[1])
+    rows = -(-len(ids) // max(1, int((1600 - 80 + 24) // (w * z + 24))))
+    return ids, "%dx%d" % (w, h), "1600x%d" % (160 + rows * (h * z + 200))   # 200: notes under a frame
+
+
+def run(src, out, sizes, as_frames):
+    os.makedirs(out, exist_ok=True)
+    url = src if re.match(r"https?://", src) else "file://" + os.path.abspath(src)
+    if as_frames:
+        ids, size, sheet = frames(open(src, encoding="utf-8").read())
+        jobs = [("%s#%s" % (url, i), size, os.path.join(out, i + ".png")) for i in ids]
+        jobs.append((url, sheet, os.path.join(out, "sheet.png")))
+    else:
+        jobs = [(url, s, os.path.join(out, s + ".png")) for s in sizes or SIZES]
+    for _, _, f in jobs:
+        if os.path.exists(f):
+            os.remove(f)                    # a stale picture must not pass for a new one
+    with ThreadPoolExecutor(4) as ex:
+        done = list(ex.map(shoot, jobs))
+    print("\n".join(done))
+    return not any(d.startswith("FAIL") for d in done)
+
+
+def selftest():
+    page = "<style>:root{--fw:640;--fh:360}</style><div class='frame wide' id='a'></div><p id=x><div class=\"frame\" id=\"b\">"
+    assert frames(page) == (["a", "b"], "640x360", "1600x450")
+    if not any(b and shutil.which(b) for b in BROWSERS):
+        return print("selftest ok (no Chrome here: parser only)")
+    with tempfile.TemporaryDirectory() as d:
+        f = os.path.join(d, "p.html")
+        open(f, "w").write("<style>body{background:#fff}@media(prefers-color-scheme:dark){body{background:#000}}")
+        assert run(f, d, ["640x360"], False)
+        png = open(os.path.join(d, "640x360.png"), "rb").read()
+        assert struct.unpack(">II", png[16:24]) == (640, 360), "wrong size"
+        idat = b"".join(png[m.end():m.end() + struct.unpack(">I", png[m.start() - 4:m.start()])[0]]
+                        for m in re.finditer(b"IDAT", png))
+        assert zlib.decompress(idat)[1] == (0 if "--dark" in sys.argv else 255), "followed the OS colour scheme"
+    print("selftest ok")
+
+
+if __name__ == "__main__":
+    args = [a for a in sys.argv[1:] if not a.startswith("--")]
+    if "--selftest" in sys.argv:
+        selftest()
+    elif len(args) < 2:
+        sys.exit(__doc__)
+    elif not run(args[0], args[1], args[2:], "--frames" in sys.argv):
+        sys.exit(1)

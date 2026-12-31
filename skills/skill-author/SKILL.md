@@ -1,80 +1,74 @@
 ---
 name: skill-author
-description: Write a new skill, or review an existing one, to the kstack house standard. Use when adding a SKILL.md, auditing one that misfires or sprawls, or deciding whether a task even deserves a skill. NOT for writing the code a skill points at (that's the skill's own domain) and NOT for prose docs (a skill is an instruction sheet, not an explainer).
+description: Writes, reviews and tunes agent skills, and sets up a repo's first set of them. Use for "write a skill for this", "review my skills", "this skill never fires" or "fires too often", "update my skills for the new model", or "what skills should this repo have". NOT for general documentation (a skill is an instruction sheet for an agent), and NOT for one-off prompts.
 ---
 
 # skill-author
 
-A skill is a one-screen instruction sheet that fires at the right moment and
-names the exact files, so the agent skips a repo sweep. It is not documentation
-and not a tutorial. The win is tokens: a good skill is read instead of a dozen
-files. The worked examples in `skills/examples/*` pass this standard — match them.
+A skill earns its tokens by saying what the agent could not work out cheaply: which files matter,
+which command is the right one, what bites. The agent already knows how to code, write and
+design. Everything it would have done anyway is cost.
 
-## First rung: does it deserve a skill?
+## Does it deserve to exist?
 
-Skip the skill if a one-line note in the file it would describe, or the task
-being a plain reuse of an existing skill, already covers it (PRINCIPLES.md
-ladder). A skill earns its place only when a task **recurs**, **spans files a
-sweep wouldn't connect**, or **has a footgun** worth naming up front. One
-implementation ≠ a skill.
+Yes if the task recurs **and** it connects files a search would not, has a trap, or needs a taste
+or a process the user has settled. Otherwise put one line in `CLAUDE.md` or in the file concerned.
 
-## The shape (copy it)
+## Write it
 
-    ---
-    name: <kebab, == folder name>
-    description: <trigger, see below>
-    ---
+- **The description is the trigger.** It is all the agent sees when it decides. Third person: what
+  it does, "Use when/for" with the words a user would type, and "NOT for X (use Y)" for the nearest
+  neighbours. Under 1,024 characters, and no angle brackets.
+- **Open with the mental model** in a sentence or two. "A device is a folder."
+- **Name exact files and commands,** and say what to skip. Bundled files sit in the skill's own
+  folder, one level deep, each with a word on when to read or run it. Reach a script through the
+  skill-directory variable, as the lint command below does.
+- **Match freedom to risk.** Fragile, irreversible or must-be-identical: the exact command, or better,
+  a script. Judgment work: the goal, the standard and the reason, with the method left open.
+- **Say why, once.** A reason carries over to cases the rule did not foresee. Capitals and "you MUST"
+  do not. Keep bold for the one or two things that do damage.
+- **Say when to stop and ask,** and for what. Otherwise let it work.
+- **End with a check that can fail,** and have its output reported.
+- About 30 lines for a task skill, 100 for a method. Past that, move detail into a reference file.
 
-    # <name>
-    <ONE orienting line: the mental model. "A device is a folder." "One tool does all of it.">
+## Review one
 
-    ## <Read first / what to read>
-    Name the few files this touches. "Read only what this names — not the repo."
-    Cross-ref the device CLAUDE.md or sibling skill that owns deeper rules.
+1. Run `${CLAUDE_SKILL_DIR}/lint <skills dir>` and fix what it reports.
+2. Read it as an agent with no other context. For each line ask: would the agent do this anyway? Is it
+   still true? Check every path and command against the repo.
+3. Look for rules that cancel each other, and for a sibling skill that claims the same request.
+4. **Try it.** In a fresh session give three requests: one that should fire it, one phrased
+   differently, and one near miss that should not. Run the first without the skill as well; if the
+   result is as good, delete the skill.
 
-    ## <Steps / Commands>
-    Imperative. Exact paths, real line refs, runnable command blocks. Bold the
-    load-bearing warning (never hand-edit the live box; the dead-man switch).
+Give one concrete fix for each problem, never "tighten it".
 
-    ## <Gotchas / Don't>     (only if there's a real footgun)
+## Bring old skills up to a newer model
 
-    ## Verify
-    One concrete check. "Report its output." "Commit by path."
+Skills written for an older model carry its crutches. Cut the step-by-step for things the model now
+does well, personas, repeated warnings, "think carefully", forced subagents and rigid line or word
+quotas. Keep the facts, traps, taste and checks: those came from the project, not from the model.
+Then try it again as above. Shorter is the usual result, not the goal.
 
-Target ~30 lines, 50 hard ceiling. Longer means it's becoming a doc — cut.
-(Exempt: a meta/reference skill that carries a rulebook or checklist — like this
-one — may run longer. Task skills do not.)
+## Set up a repo's first skills
 
-## The description is the whole game
+1. Map the repo (→ repo-map), read `CLAUDE.md`, the README, the CI config and the scripts. Then
+   `git log --since=3.months --name-only --format=` shows which files change together.
+2. Propose three to seven skills, with the evidence for each, and ask which to write. Common shapes:
 
-It is the only thing read at trigger time, so it is a **trigger, not a
-summary**. It must carry: what the skill does, *when to reach for it* ("Use
-when/for …"), and an explicit **NOT-scope** that routes to the sibling skill
-that does cover it ("NOT for X — use Y"). Name the words a user would actually
-type. A description that only summarizes the body will misfire.
+   | Shape | Carries |
+   |-------|---------|
+   | Edit a page or screen | the file, its siblings, the preview, the smallest deploy |
+   | Add or change a service | its contract, the restart that really reloads it, the health check |
+   | Ship a feature end to end | a finished one to copy, and every place that must be registered |
+   | Handle keys or access | the one tool that does it, and what is never printed or hand-edited |
+   | Change the config of a thing | the manifest, what reads it, the audit |
+   | Daily status | one read-only command, and how to read its output |
+   | Release or migrate | the order, the point of no return, the rollback |
 
-## The checklist (run this to review any skill)
-
-1. **name** == folder name, kebab-case.
-2. **description** is a trigger: has a "Use when/for", an explicit NOT-scope, and
-   the user's own words. Not just a restatement of the title.
-3. **One orienting line** up top — a mental model, not a feature list.
-4. **Names the files**, doesn't make the agent hunt. Says "read only what this names."
-5. **Exact paths / commands**, not prose directions. Line refs where they help.
-6. **Footguns bolded**, and the "never hand-edit live / check a second path" rule
-   where the task touches access, secrets, or deploy.
-7. **Deploy at the smallest scope** that works, named explicitly.
-8. **Verify section**: a concrete check, "report output", "commit by path".
-9. **Cross-refs** siblings with `(→ skill)` instead of duplicating them.
-10. **Under ~50 lines**, no role-play, no speculative "you might also".
-
-A skill passes or it gets one concrete fix per failed item — never a vague "tighten it".
-An item is **n/a** when the skill has nothing of that kind: a read-only or
-tool-driven skill with no deploy, no verifiable change, or no commit (an
-orientation map, a key-rotation wrapper) does not fail items 6–9 for lacking them. n/a is not a free pass —
-use it only when the action genuinely cannot exist, not when it was skipped.
+3. Write them into `.claude/skills/<name>/SKILL.md` with this repo's real paths. A generic skill is
+   worth little.
 
 ## Verify
 
-Reviewing: run the 10-point checklist, output a pass or a per-item fix list.
-Writing: the new skill passes its own checklist. Commit the SKILL.md by path.
+`lint` passes, and you report what the three trial requests did. Commit by path.

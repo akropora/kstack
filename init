@@ -1,34 +1,47 @@
 #!/usr/bin/env python3
-"""kstack init — drop the portable kstack pieces into any repo. Idempotent.
+"""kstack init -- vendor kstack into a repo, so everyone who clones it gets it. Idempotent.
 
-    kstack/init <target-repo-dir>
+    ./init <target-repo-dir>               everything
+    ./init <target-repo-dir> --only design-system [--only reel]    just those skills, no guard
 
-Copies the travel-ready pieces (PRINCIPLES, the guard, shrink, the skill-author
-standard) into <target>/kstack/, and merge-installs the guard as a PreToolUse
-Bash hook in <target>/.claude/settings.json without disturbing anything already
-there. Safe to re-run: files are overwritten in place, the hook is added once.
+Skills go to <target>/.claude/skills/, where Claude Code loads them. PRINCIPLES, the guard,
+shrink and bench go to <target>/kstack/, and the guard is merged into .claude/settings.json.
+Safe to re-run: kstack's own files are updated in place. A skill folder of the same name that
+kstack did not put there is left alone and reported.
 
-Deliberately NOT copied: kstack/bench (its task list is repo-specific — copy and
-edit it per repo) and repomap (a homelab tool; generalising it is its own task).
+For yourself, in every repo, the plugin is simpler: see README.md.
 
-    kstack/init --selftest        # runs into a temp dir; no network
+    ./init --selftest        # runs into a temp dir; no network
 """
-import sys, os, json, shutil, tempfile
+import argparse, json, os, shutil, sys, tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-PAYLOAD = ["PRINCIPLES.md", "shrink", "guards/guard-bash.py",
-           "skills/skill-author/SKILL.md"]
+TOOLS = ["PRINCIPLES.md", "shrink", "bench", "guards/guard-bash.py"]
+SKILLS = sorted(d for d in os.listdir(os.path.join(HERE, "skills"))
+                if os.path.isfile(os.path.join(HERE, "skills", d, "SKILL.md")))
+MARK = ".kstack"             # in each skill folder we install, so a re-run knows its own
 HOOK_CMD = 'python3 "$CLAUDE_PROJECT_DIR/kstack/guards/guard-bash.py"'
 
-def copy_payload(src, dst):
-    copied = []
-    for rel in PAYLOAD:
-        s = os.path.join(src, rel)
+def copy_tools(dst):
+    for rel in TOOLS:
         d = os.path.join(dst, "kstack", rel)
         os.makedirs(os.path.dirname(d), exist_ok=True)
-        shutil.copy2(s, d)           # copy2 keeps the exec bit
-        copied.append("kstack/" + rel)
-    return copied
+        shutil.copy2(os.path.join(HERE, rel), d)           # copy2 keeps the exec bit
+
+def copy_skills(dst, names):
+    """-> (installed, skipped because somebody else's skill has that name)"""
+    done, skipped = [], []
+    for n in names:
+        d = os.path.join(dst, ".claude", "skills", n)
+        if os.path.lexists(d) and not os.path.isfile(os.path.join(d, MARK)):
+            skipped.append(n)
+            continue
+        shutil.copytree(os.path.join(HERE, "skills", n), d, dirs_exist_ok=True,
+                        ignore=shutil.ignore_patterns("__pycache__", ".DS_Store"))
+        with open(os.path.join(d, MARK), "w") as f:
+            f.write("installed by kstack init; a re-run overwrites this folder\n")
+        done.append(n)
+    return done, skipped
 
 def install_hook(dst):
     """Add the guard hook to <dst>/.claude/settings.json once. Return True if added."""
@@ -50,51 +63,44 @@ def install_hook(dst):
         f.write("\n")
     return True
 
-def init(src, dst):
-    copied = copy_payload(src, dst)
-    added = install_hook(dst)
-    return copied, added
-
 def selftest():
-    dst = tempfile.mkdtemp(prefix="kstack-init-")
-    try:
-        copied, added = init(HERE, dst)
-        assert len(copied) == len(PAYLOAD)
-        for rel in PAYLOAD:
-            assert os.path.isfile(os.path.join(dst, "kstack", rel)), rel
+    with tempfile.TemporaryDirectory(prefix="kstack-init-") as dst:
+        mine = os.path.join(dst, ".claude", "skills", "reel", "SKILL.md")
+        os.makedirs(os.path.dirname(mine))
+        with open(mine, "w") as f:
+            f.write("the user's own")
+        for first in (True, False):                        # twice: it must be idempotent
+            copy_tools(dst)
+            done, skipped = copy_skills(dst, SKILLS)
+            assert skipped == ["reel"] and set(done) == set(SKILLS) - {"reel"}
+            assert install_hook(dst) is first
+        assert open(mine).read() == "the user's own", "overwrote a skill that is not ours"
         assert os.access(os.path.join(dst, "kstack", "shrink"), os.X_OK), "exec bit lost"
-        assert added is True
+        assert os.access(os.path.join(dst, ".claude/skills/design-system/scripts/palette"), os.X_OK)
         cfg = json.load(open(os.path.join(dst, ".claude", "settings.json")))
-        hooks = cfg["hooks"]["PreToolUse"]
-        assert sum(h.get("command") == HOOK_CMD
-                   for e in hooks for h in e.get("hooks", [])) == 1
-        # idempotent: second run copies again but adds no second hook
-        _, added2 = init(HERE, dst)
-        assert added2 is False
-        cfg = json.load(open(os.path.join(dst, ".claude", "settings.json")))
-        hooks = cfg["hooks"]["PreToolUse"]
-        assert sum(h.get("command") == HOOK_CMD
-                   for e in hooks for h in e.get("hooks", [])) == 1, "hook duplicated"
-        print("selftest ok")
-    finally:
-        shutil.rmtree(dst, ignore_errors=True)
+        assert sum(h.get("command") == HOOK_CMD for e in cfg["hooks"]["PreToolUse"]
+                   for h in e.get("hooks", [])) == 1, "hook duplicated"
+    print("selftest ok")
 
 def main():
-    if len(sys.argv) != 2:
-        print("usage: kstack/init <target-repo-dir>", file=sys.stderr)
-        sys.exit(1)
-    dst = os.path.abspath(sys.argv[1])
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("target")
+    p.add_argument("--only", action="append", choices=SKILLS, metavar="SKILL")
+    a = p.parse_args()
+    dst = os.path.abspath(a.target)
     if not os.path.isdir(dst):
-        print(f"not a directory: {dst}", file=sys.stderr)
-        sys.exit(1)
-    copied, added = init(HERE, dst)
-    for c in copied:
-        print(f"  copied {c}")
-    print(f"  hook   {'installed' if added else 'already present'} in .claude/settings.json")
-    print(f"kstack installed into {dst}. Paste kstack/PRINCIPLES.md into its CLAUDE.md.")
+        sys.exit(f"not a directory: {dst}")
+    done, skipped = copy_skills(dst, a.only or SKILLS)
+    print("  skills   " + (", ".join(done) or "none"))
+    if skipped:
+        print("  skipped  " + ", ".join(skipped) + "  (you already have a skill by that name)")
+    if not a.only:
+        copy_tools(dst)
+        added = install_hook(dst)
+        print("  tools    kstack/: " + ", ".join(TOOLS))
+        print(f"  guard    {'added to' if added else 'already in'} .claude/settings.json")
+        print("Next: paste kstack/PRINCIPLES.md into CLAUDE.md, then ask Claude: "
+              '"what skills should this repo have?"')
 
 if __name__ == "__main__":
-    if len(sys.argv) >= 2 and sys.argv[1] == "--selftest":
-        selftest()
-    else:
-        main()
+    selftest() if "--selftest" in sys.argv[1:2] else main()
